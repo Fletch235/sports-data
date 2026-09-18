@@ -1,0 +1,132 @@
+// Public API of the NIL athlete insight platform: the only service clients call.
+//
+// The source data is tweets, so every finding points back to the tweets behind
+// it and a reader can open the originals.
+
+syntax = "proto3";
+
+package athlete_insight.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Answers questions about one athlete from the tweets that mention them.
+service InsightService {
+  // Streams one chunk per requested facet, each sent as soon as it is ready.
+  // Errors:
+  //   INVALID_ARGUMENT     no athlete given
+  //   NOT_FOUND            no athlete matches the request
+  //   FAILED_PRECONDITION  the name matches several athletes; the status message
+  //                        lists them, and the caller retries with athlete_id
+  rpc GetAthleteInsight(InsightRequest) returns (stream InsightChunk);
+}
+
+// What the caller wants to know.
+message InsightRequest {
+  // Who to describe. Required.
+  AthleteRef athlete = 1;
+  // Which facets to cover. Empty means every facet.
+  repeated Facet facets = 2;
+  // Optional filter on when a tweet was posted. Unset means all time.
+  TimeWindow window = 3;
+  // Optional free-text focus, e.g. "deals since the transfer".
+  string question = 4;
+}
+
+// One facet of the answer. Chunks arrive in whatever order they finish.
+message InsightChunk {
+  // Which facet this chunk covers.
+  Facet facet = 1;
+  // Readable findings for this facet.
+  string summary = 2;
+  // Numbers behind the summary, e.g. total impressions or deal value.
+  repeated Metric metrics = 3;
+  // The tweets the summary and metrics came from.
+  repeated TweetRef citations = 4;
+  // True when this facet can't be answered: not built yet, or no tweets matched.
+  bool unavailable = 5;
+}
+
+// Topics an insight can cover, all drawn from tweets.
+enum Facet {
+  // Default value required by proto3. Never sent on purpose.
+  FACET_UNSPECIFIED = 0;
+  // What tweets are saying about the athlete.
+  FACET_MENTIONS = 1;
+  // NIL deals announced or discussed in tweets.
+  FACET_NIL = 2;
+  // How far the conversation reaches: volume, impressions, engagement.
+  FACET_AUDIENCE = 3;
+  // Tone of the conversation, and what drives it.
+  FACET_SENTIMENT = 4;
+}
+
+// Identifies an athlete, either by ID or by a description to resolve.
+message AthleteRef {
+  oneof ref {
+    // Canonical ID from a previous answer. Skips resolution.
+    string athlete_id = 1;
+    // Name or handle plus optional hints.
+    AthleteQuery query = 2;
+  }
+}
+
+// What a caller knows about an athlete when it doesn't have the ID.
+message AthleteQuery {
+  // Any name or nickname, e.g. "J. Smith".
+  string name = 1;
+  // Their own handle, without the leading "@". Resolves on its own when known.
+  string handle = 2;
+  // Optional. Narrows names that several athletes share.
+  string school = 3;
+  // Optional. Narrows names that several athletes share.
+  string sport = 4;
+}
+
+// One tweet, cited as the source of a finding.
+message TweetRef {
+  // Platform ID of the tweet. Stable, and used to drop duplicates.
+  string tweet_id = 1;
+  // Handle of the account that posted it, without the leading "@".
+  string author_handle = 2;
+  // When it was posted.
+  google.protobuf.Timestamp posted_at = 3;
+  // The tweet's text as collected.
+  string text = 4;
+  // Permalink, so a reader can open the original.
+  string url = 5;
+  // Engagement counts when the tweet was collected.
+  Engagement engagement = 6;
+}
+
+// Engagement counts for one tweet. They change over time, so they carry the
+// moment they were read.
+message Engagement {
+  int64 likes = 1;
+  int64 retweets = 2;
+  int64 replies = 3;
+  int64 quotes = 4;
+  // 0 when the source doesn't report impressions.
+  int64 impressions = 5;
+  // When these counts were read.
+  google.protobuf.Timestamp counted_at = 6;
+}
+
+// A single number backing a summary.
+message Metric {
+  // Machine-readable name, e.g. "nil_deal_value_usd" or "impressions_total".
+  string name = 1;
+  // The value itself.
+  double value = 2;
+  // Unit for display, e.g. "USD" or "tweets".
+  string unit = 3;
+  // When the value was true.
+  google.protobuf.Timestamp as_of = 4;
+  // The tweets this number was computed from.
+  repeated TweetRef citations = 5;
+}
+
+// Half-open time range [start, end). An unset bound means unbounded.
+message TimeWindow {
+  google.protobuf.Timestamp start = 1;
+  google.protobuf.Timestamp end = 2;
+}
